@@ -1,8 +1,32 @@
 import React, { useState, useEffect } from 'react';
 import { ClipboardList, Home, Users, Building2, FileText, Send, CheckCircle2, MapPin, MapPinned, X, RefreshCw } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
+import { MapContainer, TileLayer, Marker, useMap } from 'react-leaflet';
+import 'leaflet/dist/leaflet.css';
+import L from 'leaflet';
+
+// Fix for default marker icon in react-leaflet
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+    iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
+    iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
+    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+});
+
+// Component to dynamically recenter the map when coordinates change
+const RecenterMap = ({ lat, lng }) => {
+    const map = useMap();
+    useEffect(() => {
+        if (lat && lng) {
+            map.flyTo([lat, lng], 16, { animate: true });
+        }
+    }, [lat, lng, map]);
+    return null;
+};
 
 const VoterSurvey = () => {
+    const { user } = useAuth();
     const [formData, setFormData] = useState({
         voterName: '',
         headOfHouse: '',
@@ -15,7 +39,8 @@ const VoterSurvey = () => {
         residenceType: 'Own',
         remarks: '',
         latitude: '',
-        longitude: ''
+        longitude: '',
+        address: ''
     });
     const [submitted, setSubmitted] = useState(false);
     const [isLocating, setIsLocating] = useState(false);
@@ -26,13 +51,46 @@ const VoterSurvey = () => {
     const [showSuggestion, setShowSuggestion] = useState(false);
     const [dismissedSuggestions, setDismissedSuggestions] = useState([]);
 
-    // 1. Geolocation Tracking
-    const updateLocationFields = (position) => {
+    const getAddressFromCoords = async (lat, lng) => {
+        try {
+            const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`);
+            const data = await response.json();
+            if (data && data.display_name) {
+                setFormData(prev => ({
+                    ...prev,
+                    address: data.display_name
+                }));
+            }
+        } catch (error) {
+            console.error("Error fetching address:", error);
+        }
+    };
+
+    // 1. Geolocation Tracking and Reverse Geocoding
+    const updateLocationFields = async (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+
         setFormData(prev => ({
             ...prev,
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude
+            latitude: lat,
+            longitude: lng
         }));
+
+        await getAddressFromCoords(lat, lng);
+    };
+
+    const handleMarkerDragEnd = async (e) => {
+        const lat = e.target.getLatLng().lat;
+        const lng = e.target.getLatLng().lng;
+
+        setFormData(prev => ({
+            ...prev,
+            latitude: lat,
+            longitude: lng
+        }));
+
+        await getAddressFromCoords(lat, lng);
     };
 
     const fetchCurrentLocation = () => {
@@ -85,7 +143,8 @@ const VoterSurvey = () => {
         const fetchExistingHouses = async () => {
             const { data, error } = await supabase
                 .from('voter_surveys')
-                .select('house_number, latitude, longitude')
+                .select('house_number, latitude, longitude, voter_name, head_of_household')
+                .eq('mla_id', user.id)
                 .not('latitude', 'is', null)
                 .not('longitude', 'is', null);
 
@@ -119,12 +178,12 @@ const VoterSurvey = () => {
                 const dist = getDistanceFromLatLonInM(formData.latitude, formData.longitude, house.latitude, house.longitude);
                 if (dist < nearestDist) {
                     nearestDist = dist;
-                    nearestHouseNumber = house.house_number;
+                    nearestHouseNumber = house;
                 }
             }
 
             // Suggest if within 10 meters, not dismissed, and not already filled in
-            if (nearestDist <= 10 && nearestHouseNumber && !dismissedSuggestions.includes(nearestHouseNumber) && formData.houseNumber !== nearestHouseNumber) {
+            if (nearestDist <= 10 && nearestHouseNumber && !dismissedSuggestions.includes(nearestHouseNumber.house_number) && formData.houseNumber !== nearestHouseNumber.house_number) {
                 setSuggestedHouse(nearestHouseNumber);
                 setShowSuggestion(true);
             } else {
@@ -134,13 +193,13 @@ const VoterSurvey = () => {
     }, [formData.latitude, formData.longitude, formData.houseNumber, existingHouses, dismissedSuggestions]);
 
     const acceptSuggestion = () => {
-        setFormData(prev => ({ ...prev, houseNumber: suggestedHouse }));
-        setDismissedSuggestions(prev => [...prev, suggestedHouse]);
+        setFormData(prev => ({ ...prev, houseNumber: suggestedHouse.house_number }));
+        setDismissedSuggestions(prev => [...prev, suggestedHouse.house_number]);
         setShowSuggestion(false);
     };
 
     const dismissSuggestion = () => {
-        setDismissedSuggestions(prev => [...prev, suggestedHouse]);
+        setDismissedSuggestions(prev => [...prev, suggestedHouse.house_number]);
         setShowSuggestion(false);
     };
 
@@ -149,6 +208,7 @@ const VoterSurvey = () => {
             const { error } = await supabase
                 .from('voter_surveys')
                 .insert([{
+                    mla_id: user.id,
                     voter_name: data.voterName,
                     mobile_number: data.mobileNumber,
                     date_of_birth: data.dob,
@@ -160,7 +220,8 @@ const VoterSurvey = () => {
                     residence_ownership: data.residenceType,
                     remarks: data.remarks,
                     latitude: data.latitude ? parseFloat(data.latitude) : null,
-                    longitude: data.longitude ? parseFloat(data.longitude) : null
+                    longitude: data.longitude ? parseFloat(data.longitude) : null,
+                    address: data.address
                 }]);
 
             if (error) throw error;
@@ -192,7 +253,8 @@ const VoterSurvey = () => {
                 residenceType: 'Own',
                 remarks: '',
                 latitude: '',
-                longitude: ''
+                longitude: '',
+                address: ''
             });
         }
     };
@@ -418,26 +480,46 @@ const VoterSurvey = () => {
                                         className="w-full bg-slate-900 border border-white/5 rounded-2xl py-3.5 px-6 text-slate-400 cursor-not-allowed font-bold placeholder:text-slate-600 shadow-inner"
                                     />
                                 </div>
+                                <div className="space-y-3">
+                                    <label className="flex items-center gap-2 text-xs font-black text-slate-500 uppercase tracking-widest ml-1">
+                                        <MapPin size={14} className="text-indigo-400" /> Current Address
+                                    </label>
+                                    <textarea
+                                        readOnly
+                                        rows="2"
+                                        placeholder="Fetching address..."
+                                        value={formData.address}
+                                        className="w-full bg-slate-900 border border-white/5 rounded-2xl py-3.5 px-6 text-slate-400 cursor-not-allowed font-bold placeholder:text-slate-600 shadow-inner resize-none text-sm leading-tight"
+                                    ></textarea>
+                                </div>
                             </div>
 
-                            {/* Google Map Section */}
+                            {/* Dynamic Leaflet Map Section */}
                             <div className="space-y-3 lg:mt-0 mt-2">
                                 <label className="flex items-center gap-2 text-xs font-black text-slate-500 uppercase tracking-widest ml-1">
-                                    <MapPin size={14} className="text-indigo-400" /> Map Preview
+                                    <MapPin size={14} className="text-indigo-400" /> Map Preview (Live)
                                 </label>
-                                <div className="w-full h-48 lg:h-full min-h-[220px] bg-slate-900 border border-white/5 rounded-2xl overflow-hidden relative shadow-inner">
+                                <div className="w-full h-64 lg:h-full min-h-[260px] bg-slate-900 border border-white/5 rounded-2xl overflow-hidden relative shadow-inner z-0">
                                     {formData.latitude && formData.longitude ? (
-                                        <iframe
-                                            key={`${formData.latitude}-${formData.longitude}`}
-                                            title="Google Map Preview"
-                                            width="100%"
-                                            height="100%"
-                                            style={{ border: 0 }}
-                                            loading="lazy"
-                                            referrerPolicy="no-referrer-when-downgrade"
-                                            src={`https://maps.google.com/maps?q=${formData.latitude},${formData.longitude}&z=16&output=embed`}
-                                            className="absolute inset-0 w-full h-full"
-                                        ></iframe>
+                                        <MapContainer
+                                            center={[formData.latitude, formData.longitude]}
+                                            zoom={16}
+                                            scrollWheelZoom={false}
+                                            style={{ height: '100%', width: '100%', zIndex: 1 }}
+                                        >
+                                            <TileLayer
+                                                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                                                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                                            />
+                                            <Marker
+                                                position={[formData.latitude, formData.longitude]}
+                                                draggable={true}
+                                                eventHandlers={{
+                                                    dragend: handleMarkerDragEnd,
+                                                }}
+                                            />
+                                            <RecenterMap lat={formData.latitude} lng={formData.longitude} />
+                                        </MapContainer>
                                     ) : (
                                         <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-600 px-4 text-center">
                                             <MapPin size={32} className="mb-3 opacity-50 animate-pulse" />
@@ -476,26 +558,6 @@ const VoterSurvey = () => {
                 </form>
             </div>
 
-            <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-4 opacity-50">
-                <div className="p-6 bg-white/5 rounded-3xl border border-white/5 flex items-center gap-4">
-                    <div className="p-3 bg-indigo-500/10 rounded-2xl text-indigo-400">
-                        <ClipboardList size={20} />
-                    </div>
-                    <div>
-                        <p className="text-xs font-black text-slate-500 uppercase tracking-widest">Survey ID</p>
-                        <p className="text-white font-bold font-mono">SRV-{(Math.random() * 10000).toFixed(0)}</p>
-                    </div>
-                </div>
-                <div className="p-6 bg-white/5 rounded-3xl border border-white/5 flex items-center gap-4">
-                    <div className="p-3 bg-indigo-500/10 rounded-2xl text-indigo-400">
-                        <CheckCircle2 size={20} />
-                    </div>
-                    <div>
-                        <p className="text-xs font-black text-slate-500 uppercase tracking-widest">Status</p>
-                        <p className="text-white font-bold uppercase tracking-tighter">Draft Mode</p>
-                    </div>
-                </div>
-            </div>
 
             {/* Nearest House Suggestion Popup */}
             {showSuggestion && suggestedHouse && (
@@ -509,7 +571,11 @@ const VoterSurvey = () => {
                                 </div>
                                 <div>
                                     <h4 className="text-white font-extrabold text-sm mb-0.5">Nearby House Found</h4>
-                                    <p className="text-slate-400 text-xs font-medium">Are you at <span className="text-indigo-400 font-black">{suggestedHouse}</span>?</p>
+                                    <div className="space-y-1">
+                                        <p className="text-slate-400 text-xs font-medium">House: <span className="text-indigo-400 font-black">{suggestedHouse.house_number}</span></p>
+                                        <p className="text-slate-400 text-xs font-medium">Voter: <span className="text-white font-bold">{suggestedHouse.voter_name}</span></p>
+                                        <p className="text-slate-400 text-xs font-medium">Head: <span className="text-white font-bold">{suggestedHouse.head_of_household}</span></p>
+                                    </div>
                                 </div>
                             </div>
                             <button type="button" onClick={dismissSuggestion} className="text-slate-500 hover:text-white transition-colors" title="Dismiss">

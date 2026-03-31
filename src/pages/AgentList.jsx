@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { Search, UserPlus, MoreVertical, Smartphone, MapPin, X, Edit3 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 const AgentList = () => {
+    const { user } = useAuth();
+    const storageKey = `digitalv_agents_${user?.id}`;
+
     const [showAddModal, setShowAddModal] = useState(false);
     const [showEditModal, setShowEditModal] = useState(false);
     const [openMenuId, setOpenMenuId] = useState(null);
     const [selectedAgent, setSelectedAgent] = useState(null);
     const [agents, setAgents] = useState(() => {
-        const saved = localStorage.getItem('digitalv_agents');
+        const saved = localStorage.getItem(storageKey);
         return saved ? JSON.parse(saved) : [
             { id: 'BA-902', name: 'Zia Ahmed', area: 'Sector 4', performance: '98%', status: 'Active' },
             { id: 'BA-815', name: 'Rahul Sharma', area: 'Unit 2', performance: '92%', status: 'On Field' },
@@ -17,8 +21,10 @@ const AgentList = () => {
     });
 
     React.useEffect(() => {
-        localStorage.setItem('digitalv_agents', JSON.stringify(agents));
-    }, [agents]);
+        if (user) {
+            localStorage.setItem(storageKey, JSON.stringify(agents));
+        }
+    }, [agents, user, storageKey]);
 
     const [newAgent, setNewAgent] = useState({ name: '', area: '', phone: '' });
     const [editAgent, setEditAgent] = useState({ name: '', area: '', phone: '' });

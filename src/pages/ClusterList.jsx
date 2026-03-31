@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { Search, MapPin, MoreVertical, X, Building, Users, UserPlus, Edit3 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 const ClusterList = () => {
+    const { user } = useAuth();
+    const storageKey = `digitalv_clusters_${user?.id}`;
+
     const [showAddModal, setShowAddModal] = useState(false);
     const [showEditModal, setShowEditModal] = useState(false);
     const [openMenuId, setOpenMenuId] = useState(null);
     const [selectedCluster, setSelectedCluster] = useState(null);
     const [clusters, setClusters] = useState(() => {
-        const saved = localStorage.getItem('digitalv_clusters');
+        const saved = localStorage.getItem(storageKey);
         return saved ? JSON.parse(saved) : [
             { id: 'CL-001', name: 'North Cluster', incharge: 'Amit Shah', wards: 12, status: 'Active' },
             { id: 'CL-002', name: 'South Cluster', incharge: 'Rajesh G', wards: 8, status: 'Active' },
@@ -16,8 +20,10 @@ const ClusterList = () => {
     });
 
     React.useEffect(() => {
-        localStorage.setItem('digitalv_clusters', JSON.stringify(clusters));
-    }, [clusters]);
+        if (user) {
+            localStorage.setItem(storageKey, JSON.stringify(clusters));
+        }
+    }, [clusters, user, storageKey]);
 
     const [newCluster, setNewCluster] = useState({ name: '', incharge: '', wards: '' });
     const [editCluster, setEditCluster] = useState({ name: '', incharge: '', wards: '' });

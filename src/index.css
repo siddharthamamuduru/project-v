@@ -11,3 +11,14 @@
 .glass {
     @apply bg-white/5 backdrop-blur-xl border border-white/10 shadow-2xl;
 }
+
+.leaflet-tooltip.custom-marker-tooltip {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+}
+
+.leaflet-tooltip-top.custom-marker-tooltip::before {
+    display: none;
+}

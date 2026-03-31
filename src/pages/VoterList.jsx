@@ -1,8 +1,10 @@
 import React from 'react';
 import { Search, Filter, Download, CheckCircle, Clock, Hash } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
 
 const VoterList = () => {
+    const { user } = useAuth();
     const [voters, setVoters] = React.useState([]);
     const [searchTerm, setSearchTerm] = React.useState('');
     const [loading, setLoading] = React.useState(true);
@@ -15,6 +17,7 @@ const VoterList = () => {
                 const { data, error } = await supabase
                     .from('voter_surveys')
                     .select('*')
+                    .eq('mla_id', user.id)
                     .order('created_at', { ascending: false });
 
                 if (error) throw error;
@@ -51,6 +54,37 @@ const VoterList = () => {
         (voter.mobile?.toLowerCase() || '').includes(searchTerm.toLowerCase())
     );
 
+    const handleExportCSV = () => {
+        if (voters.length === 0) {
+            alert("No data available to export.");
+            return;
+        }
+
+        const headers = ["ID", "Name", "Mobile", "Gender", "DOB", "House No", "House Type", "Status"];
+        const csvRows = [
+            headers.join(','),
+            ...voters.map(v => [
+                v.id,
+                `"${v.name}"`,
+                v.mobile,
+                v.gender,
+                v.dob,
+                v.house_number,
+                `"${v.house_type}"`,
+                v.status
+            ].join(','))
+        ];
+
+        const csvContent = csvRows.join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.setAttribute('href', url);
+        link.setAttribute('download', `voter_registry_${new Date().toISOString().split('T')[0]}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
 
     return (
         <div className="animate-in fade-in slide-in-from-bottom-5 duration-700">
@@ -59,7 +93,10 @@ const VoterList = () => {
                     <h2 className="text-4xl font-extrabold tracking-tight text-white mb-2">Voter Registry</h2>
                     <p className="text-lg text-slate-400 font-medium">Digital V master database for household verification.</p>
                 </div>
-                <button className="flex items-center gap-2 px-6 py-3.5 bg-white/5 hover:bg-white/10 border border-white/5 text-white rounded-2xl font-black transition-all">
+                <button
+                    onClick={handleExportCSV}
+                    className="flex items-center gap-2 px-6 py-3.5 bg-white/5 hover:bg-white/10 border border-white/5 text-white rounded-2xl font-black transition-all"
+                >
                     <Download size={18} /> Export CSV
                 </button>
             </header>
